@@ -14,6 +14,7 @@ import {
   hostPattern,
   type IsRunningReply,
   type Message,
+  type Need,
   type ServerResult,
   serverLabel,
   type StoredState,
@@ -153,6 +154,9 @@ function remedy(
 
   const button = document.createElement("button");
   button.type = "button";
+  // In the accent colour, as a thing to press, but not filled: the one filled
+  // button in the popup is Sync, whatever state it is in.
+  button.className = "secondary";
 
   if (result.needs === "login") {
     button.textContent = "Sign in";
@@ -162,6 +166,7 @@ function remedy(
     const settle = (allowed: boolean): void => {
       if (allowed) {
         button.disabled = true;
+        button.className = "";
         button.textContent = "Allowed";
         onAllowed();
       }
@@ -189,6 +194,47 @@ function remedy(
   }
 
   return button;
+}
+
+/**
+ * Servers found to have their access back, though the result of the last sync
+ * still says they lack it. Kept for as long as what is drawn stays as it is.
+ */
+const regained = new Set<string>();
+
+/**
+ * The status line for a finished sync: how many servers went through, and what
+ * the rest are waiting on the user for, so that it is known at a glance that
+ * something is left to do before the rows are read.
+ */
+function summary(results: ServerResult[]): string {
+  const total = results.length;
+  const synced = results.filter((result) => result.outcome !== "failed").length;
+
+  if (synced === total) {
+    return "Sync complete.";
+  }
+
+  const waitingOn = (need: Need): number =>
+    results.filter(
+      (result) =>
+        result.outcome === "failed" &&
+        result.needs === need &&
+        !(need === "access" && regained.has(result.server)),
+    ).length;
+  const asks = (
+    [
+      [waitingOn("login"), "sign in"],
+      [waitingOn("access"), "allow access"],
+    ] as const
+  )
+    .filter(([servers]) => servers > 0)
+    .map(([servers, what]) => `${servers} ${servers === 1 ? "needs" : "need"} you to ${what}`);
+
+  return (
+    `${synced} of ${count(total, "server")} synced.` +
+    (asks.length > 0 ? ` ${asks.join(" and ")}.` : "")
+  );
 }
 
 /** One row per server: its host, what happened, and the action or specifics that go with it. */
@@ -220,6 +266,11 @@ function renderResults(results: ServerResult[]): void {
             for (const block of details) {
               block.remove();
             }
+
+            regained.add(result.server);
+            if (state.status?.phase === "done") {
+              statusEl.textContent = summary(state.status.results);
+            }
           })
         : null;
 
@@ -238,6 +289,7 @@ function render(): void {
   const { servers = [], tracker, status } = state;
 
   statusEl.classList.remove("error");
+  regained.clear();
   detailEl.replaceChildren();
   timeEl.textContent = "";
   renderResults([]);
@@ -291,14 +343,9 @@ function render(): void {
       }
       return;
 
-    case "done": {
-      const total = status.results.length;
-      const synced = status.results.filter((result) => result.outcome !== "failed").length;
-
-      statusEl.textContent =
-        synced === total ? "Sync complete." : `${synced} of ${count(total, "server")} synced.`;
+    case "done":
+      statusEl.textContent = summary(status.results);
       renderResults(status.results);
-    }
   }
 }
 
